@@ -5015,10 +5015,18 @@ function JobDetailInner({jobId,jobs,setJobs,clients,setClients,quotes,setQuotes,
         <Btn sm onClick={markGoldReceived}>✓ Gold received</Btn>
       </div>}
       {goldDue<=0.005&&goldInQuotes.length>0&&<div style={{fontSize:12,color:WG,marginTop:-6,marginBottom:14}}>Gold trade-in counted as received. <button onClick={markGoldNotReceived} style={{background:"none",border:"none",padding:0,color:GOLD_D,fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit",textDecoration:"underline"}}>Not received yet?</button></div>}
-      {/* A gold trade-in entered on the quote AND recorded as a payment counts twice. */}
-      {jobTradeIn>0&&jp.some(p=>p.method==="Gold/Silver trade in"||p.type==="Trade-in credit")&&<div style={{background:WARN+"15",border:`1px solid ${WARN}55`,color:INK,fontSize:12.5,lineHeight:1.55,padding:"10px 12px",borderRadius:4,marginBottom:14}}>
-        <strong style={{color:WARN}}>Trade-in counted twice.</strong> This job has a {fmt(jobTradeIn)} gold trade-in on its quote and a trade-in recorded as a payment below, so it's being taken off the balance twice. Remove one of them: delete the trade-in payment, or clear the trade-in on the quote.
-      </div>}
+      {/* A gold trade-in entered on the quote AND recorded as a payment counts twice. Only flag a trade-in
+          payment whose amount matches a quote trade-in: separate lots (extra gold mid-job, credit carried
+          over from another job) are legitimate and shouldn't trigger it. */}
+      {(()=>{
+        if(!(jobTradeIn>0))return null;
+        const quoteAmts=[jobTradeIn,...quotes.filter(q=>q.jobId===job.id&&q.status==="Approved").map(q=>Number(q.tradeInCredit)||0).filter(a=>a>0)];
+        const dup=jp.find(p=>(p.method==="Gold/Silver trade in"||p.type==="Trade-in credit")&&quoteAmts.some(a=>Math.abs(Number(p.amount||0)-a)<0.01));
+        if(!dup)return null;
+        return <div style={{background:WARN+"15",border:`1px solid ${WARN}55`,color:INK,fontSize:12.5,lineHeight:1.55,padding:"10px 12px",borderRadius:4,marginBottom:14}}>
+          <strong style={{color:WARN}}>Trade-in may be counted twice.</strong> The quote has a {fmt(jobTradeIn)} gold trade-in and there's also a {fmt(Number(dup.amount||0))} trade-in payment below. If they're the same gold, delete the payment or clear the trade-in on the quote. If it's a separate lot of gold, you can ignore this.
+        </div>;
+      })()}
       {jp.length===0&&<div style={{color:WG,fontSize:14}}>No payments yet.</div>}
       {jp.map(p=>(
         <div key={p.id} style={{display:"flex",flexDirection:isMobile?"column":"row",justifyContent:"space-between",alignItems:isMobile?"stretch":"center",gap:isMobile?6:0,padding:"9px 0",borderBottom:`1px solid ${BD}`}}>
