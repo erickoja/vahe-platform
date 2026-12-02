@@ -5027,7 +5027,27 @@ function JobDetailInner({jobId,jobs,setJobs,clients,setClients,quotes,setQuotes,
           <strong style={{color:WARN}}>Trade-in may be counted twice.</strong> The quote has a {fmt(jobTradeIn)} gold trade-in and there's also a {fmt(Number(dup.amount||0))} trade-in payment below. If they're the same gold, delete the payment or clear the trade-in on the quote. If it's a separate lot of gold, you can ignore this.
         </div>;
       })()}
-      {jp.length===0&&<div style={{color:WG,fontSize:14}}>No payments yet.</div>}
+      {(()=>{
+        // Gold trade-ins entered on approved quotes (and at repair intake) are already counted in Received.
+        // Show them here as read-only rows so the list adds up; they're edited on the quote, not here.
+        const rows=[
+          ...quotes.filter(q=>q.jobId===job.id&&q.status==="Approved"&&(Number(q.tradeInCredit)||0)>0).map(q=>({key:"qti_"+q.id,q,amount:Number(q.tradeInCredit),date:q.tradeInReceivedAt||q.updatedAt||q.createdAt,received:quoteTradeInReceived(q),note:q.tradeInNote,src:"On quote"})),
+          ...((Number(job.repairTradeIn)||0)>0?[{key:"rti",amount:Number(job.repairTradeIn),date:job.repairTradeInAt||job.dateIn||job.createdAt,received:true,src:"At repair intake"}]:[])
+        ];
+        if(jp.length===0&&rows.length===0)return <div style={{color:WG,fontSize:14}}>No payments yet.</div>;
+        return rows.map(r=>(
+          <div key={r.key} style={{display:"flex",flexDirection:isMobile?"column":"row",justifyContent:"space-between",alignItems:isMobile?"stretch":"center",gap:isMobile?6:0,padding:"9px 0",borderBottom:`1px solid ${BD}`}}>
+            <div style={{flex:1,minWidth:0}}><div style={{fontWeight:600,fontSize:13,color:INK}}>Gold trade-in</div><div style={{fontSize:12,color:WG,marginTop:1}}>{r.date?fmtDate(r.date)+" · ":""}{r.src}{r.note?` · ${r.note}`:""}</div></div>
+            <div style={{display:"flex",gap:10,alignItems:"center",justifyContent:isMobile?"flex-start":"flex-end",flexShrink:0}}>
+              <Badge label={r.received?"Received":"Gold not in yet"} color={r.received?OK:WARN}/>
+              <div style={{fontWeight:800,fontSize:14,color:INK,minWidth:76,textAlign:isMobile?"left":"right"}}>{fmt(r.amount)}</div>
+              <span style={{display:"flex",gap:10,alignItems:"center",marginLeft:isMobile?"auto":0,minWidth:52,justifyContent:"flex-end"}}>
+                {r.q&&<button onClick={()=>setView("editQuote_"+r.q.id)} title="Edit the trade-in on the quote" style={{background:"none",border:"none",cursor:"pointer",color:GOLD_D,fontSize:14,padding:0}}>✎</button>}
+              </span>
+            </div>
+          </div>
+        ));
+      })()}
       {jp.map(p=>(
         <div key={p.id} style={{display:"flex",flexDirection:isMobile?"column":"row",justifyContent:"space-between",alignItems:isMobile?"stretch":"center",gap:isMobile?6:0,padding:"9px 0",borderBottom:`1px solid ${BD}`}}>
           <div style={{flex:1,minWidth:0}}><div style={{fontWeight:600,fontSize:13,color:INK}}>{p.type}</div><div style={{fontSize:12,color:WG,marginTop:1}}>{fmtDate(p.date)} · {p.method}{p.notes?` · ${p.notes}`:""}</div></div>
