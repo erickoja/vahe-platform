@@ -1850,6 +1850,14 @@ const quoteTradeInPending=q=>quoteTradeInReceived(q)?0:(Number(q?.tradeInCredit)
 const jobTradeInReceived=(job,quotes)=>(quotes||[]).filter(q=>q.jobId===job?.id&&q.status==="Approved"&&quoteTradeInReceived(q)).reduce((s,q)=>s+(Number(q.tradeInCredit)||0),0)+(Number(job?.repairTradeIn)||0);
 const jobTradeInPending=(job,quotes)=>jobTradeInCredit(job,quotes)-jobTradeInReceived(job,quotes);
 // Portion of an invoice's trade-in whose gold hasn't been received yet (from its source quote(s))
+// Gold traded in later and recorded as a payment (method "Gold/Silver trade in"). Already inside paidTotal;
+// invoices show it on the gold trade-in line instead of under "Paid to date" so clients see their gold.
+const jobGoldPaid=(payments,jobId)=>(payments||[]).filter(p=>p.jobId===jobId&&p.status==="Received"&&p.method==="Gold/Silver trade in").reduce((s,p)=>s+Number(p.amount||0),0);
+// Invoice trade-in rows: [label, amount]. Quote trade-in and later gold merge into one line, unless the
+// quote's gold hasn't arrived yet (then it keeps its "on receipt of gold" label on its own line).
+const invGoldLines=(quoteTradeIn,pending,goldPaid)=>(pending
+  ?[["Gold trade-in credit (on receipt of gold)",quoteTradeIn],["Gold traded in",goldPaid]]
+  :[["Gold trade-in credit",quoteTradeIn+goldPaid]]).filter(([,a])=>a>0.005);
 const invTradeInPending=(inv,quotes)=>{
   const ids=(inv?.quoteIds&&inv.quoteIds.length)?inv.quoteIds:(inv?.quoteId?[inv.quoteId]:[]);
   const pend=ids.reduce((s,id)=>s+quoteTradeInPending((quotes||[]).find(q=>q.id===id)),0);
@@ -2178,6 +2186,7 @@ const buildInvoiceSnapshot=({inv,job,client,biz,payments,quotes})=>{
     tradeInPending:invTradeInPending(inv,quotes)>0.005,   // gold not handed over yet → labelled "on receipt of gold"
     tradeInNote:inv.tradeInNote||"",
     paidTotal,
+    goldPaid:jobGoldPaid(payments,inv.jobId),   // part of paidTotal that was gold traded in
     balance,
     staged,
     dueNow,
@@ -7049,8 +7058,8 @@ function PublicInvoiceBody({snap}){
           {snap.discount>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:OK,padding:"3px 0"}}><span>{snap.discountLabel||"Discount"}</span><span>−{fmt(snap.discount)}</span></div>}
           <div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:WG,padding:"3px 0"}}><span>Includes {TAX_LABEL}</span><span>{fmt(snap.gst)}</span></div>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:17,fontWeight:800,color:INK,borderTop:`2px solid ${INK}`,marginTop:8,paddingTop:10}}><span>{`Total (inc ${TAX_LABEL})`}</span><span>{fmt(snap.totalIncGST)}</span></div>
-          {snap.tradeIn>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:OK,padding:"6px 0 3px"}}><span>Gold trade-in credit{snap.tradeInPending?" (on receipt of gold)":""}</span><span>−{fmt(snap.tradeIn)}</span></div>}
-          {snap.paidTotal>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:OK,padding:"6px 0 3px"}}><span>Paid to date</span><span>−{fmt(snap.paidTotal)}</span></div>}
+          {invGoldLines(Number(snap.tradeIn)||0,!!snap.tradeInPending,Number(snap.goldPaid)||0).map(([l,a])=><div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:13,color:OK,padding:"6px 0 3px"}}><span>{l}</span><span>−{fmt(a)}</span></div>)}
+          {snap.paidTotal-(Number(snap.goldPaid)||0)>0.005&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:OK,padding:"6px 0 3px"}}><span>Paid to date</span><span>−{fmt(snap.paidTotal-(Number(snap.goldPaid)||0))}</span></div>}
           {snap.staged
             ?<>
               <div style={{display:"flex",justifyContent:"space-between",fontSize:16,fontWeight:800,color:snap.dueNow>0?WARN:OK,borderTop:`1px solid ${BD}`,marginTop:4,paddingTop:8}}><span>Due now</span><span>{fmt(snap.dueNow)}</span></div>
@@ -8112,7 +8121,7 @@ function InvoicePrintView({inv,job,client,biz,payments,quotes=[],onClose}){
         {/* totals */}
         <div style={{padding:"28px 56px 40px",display:"flex",justifyContent:"flex-end"}}>
           <div style={{minWidth:300}}>
-            {[...(invDiscount>0?[["Subtotal",fmt(invSubtotal)],[inv.discountLabel||"Discount","−"+fmt(invDiscount)]]:[]),[`Total (incl. ${TAX_LABEL})`,fmt(inv.totalIncGST)],[`Includes ${TAX_LABEL}`,fmt(inv.gst)],...(invTradeIn>0?[[invTradeInPending(inv,quotes)>0.005?"Gold trade-in credit (on receipt of gold)":"Gold trade-in credit","−"+fmt(invTradeIn)]]:[]),["Paid to date",fmt(paidTotal)],...((staged||invTradeIn>0)?[["Balance outstanding",fmt(balance)]]:[])].map(([l,v])=>(
+            {[...(invDiscount>0?[["Subtotal",fmt(invSubtotal)],[inv.discountLabel||"Discount","−"+fmt(invDiscount)]]:[]),[`Total (incl. ${TAX_LABEL})`,fmt(inv.totalIncGST)],[`Includes ${TAX_LABEL}`,fmt(inv.gst)],...invGoldLines(invTradeIn,invTradeInPending(inv,quotes)>0.005,jobGoldPaid(payments,inv.jobId)).map(([l,a])=>[l,"−"+fmt(a)]),["Paid to date",fmt(paidTotal-jobGoldPaid(payments,inv.jobId))],...((staged||invTradeIn>0)?[["Balance outstanding",fmt(balance)]]:[])].map(([l,v])=>(
               <div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"8px 0",borderBottom:`1px solid ${BD_SOFT}`}}>
                 <span style={{color:WG}}>{l}</span><span style={{fontWeight:600,color:INK}}>{v}</span>
               </div>
@@ -8458,8 +8467,8 @@ function InvoiceDetailView({invoiceId,invoices,setInvoices,jobs,clients,payments
           {discount>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"4px 0",color:OK}}><span>{inv.discountLabel||"Discount"}</span><span>−{fmt(discount)}</span></div>}
           <div style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"4px 0",color:WG}}><span>Includes {TAX_LABEL}</span><span>{fmt(inv.gst)}</span></div>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:17,fontWeight:800,color:INK,borderTop:`2px solid ${INK}`,marginTop:8,paddingTop:10}}><span>Total (incl. {TAX_LABEL})</span><span>{fmt(inv.totalIncGST)}</span></div>
-          {invTradeIn>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"6px 0 2px",color:OK}}><span>Gold trade-in credit{invGoldDue>0.005?" (on receipt of gold)":""}</span><span>−{fmt(invTradeIn)}</span></div>}
-          {paidTotal>0&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"6px 0 2px",color:OK}}><span>Paid to date</span><span>−{fmt(paidTotal)}</span></div>}
+          {invGoldLines(invTradeIn,invGoldDue>0.005,jobGoldPaid(payments,inv.jobId)).map(([l,a])=><div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"6px 0 2px",color:OK}}><span>{l}</span><span>−{fmt(a)}</span></div>)}
+          {paidTotal-jobGoldPaid(payments,inv.jobId)>0.005&&<div style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"6px 0 2px",color:OK}}><span>Paid to date</span><span>−{fmt(paidTotal-jobGoldPaid(payments,inv.jobId))}</span></div>}
           {(invTradeIn>0||paidTotal>0)&&<div style={{display:"flex",justifyContent:"space-between",fontSize:15,fontWeight:800,color:balance>0.5?WARN:OK,marginTop:2}}><span>Balance due</span><span>{fmt(balance)}</span></div>}
         </div>
       </div>
